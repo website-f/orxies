@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"orxies/internal/blocklist"
 	"orxies/internal/config"
 	"orxies/internal/metrics"
 	"orxies/internal/security"
@@ -52,6 +53,9 @@ type Router struct {
 	store        *config.Store
 	registry     *metrics.Registry
 	trustHeaders bool
+	// blocks is the persistent refusal list. Nil disables blocking
+	// entirely, which is what the tests and a bare router get.
+	blocks *blocklist.List
 	transport    http.RoundTripper
 	wwwDir       string // base dir for relative static-site roots
 
@@ -59,6 +63,13 @@ type Router struct {
 	runtimes map[string]*siteRuntime // keyed by Domain
 	// closed once the router is asked to stop accepting new requests.
 	stopping atomic.Bool
+}
+
+// WithBlocklist attaches the refusal list. Separate from NewRouter so the
+// existing call sites and tests keep working unchanged.
+func (r *Router) WithBlocklist(l *blocklist.List) *Router {
+	r.blocks = l
+	return r
 }
 
 // NewRouter wires the router. `trustHeaders` controls whether
@@ -252,9 +263,29 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// Refusal comes before rate limiting on purpose. A blocked address
+	// should cost us one map lookup, not a token-bucket update and a 429
+	// body on every request it sends -- which, for something hammering the
+	// login endpoint, is the difference between shedding load and serving it.
+	if r.blocks != nil {
+		ip := ClientIP(req, r.trustHeaders)
+		if _, blocked := r.blocks.Blocked(ip); blocked {
+			// 403, not 429: 429 invites a retry, and this address is not
+			// being asked to slow down, it is being refused.
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			r.recordMetric(site.Domain, http.StatusForbidden, 0, time.Since(start))
+			return
+		}
+	}
+
 	if rt.limiter != nil {
 		ip := ClientIP(req, r.trustHeaders)
 		if !rt.limiter.Allow(ip) {
+			// Repetition is what earns a block. One rejection is a busy
+			// client; ten in five minutes is a script that has not noticed.
+			if r.blocks != nil {
+				r.blocks.Strike(ip, "rate limit on "+site.Domain)
+			}
 			w.Header().Set("Retry-After", "10")
 			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 			r.recordMetric(site.Domain, http.StatusTooManyRequests, 0, time.Since(start))

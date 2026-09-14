@@ -1,3 +1,16 @@
+{{define "pagebar"}}
+{{if gt .Pages 1}}
+<div class="pagebar">
+  <span class="muted small">{{.From}}–{{.To}} of {{.Total}}</span>
+  <span class="pagebar-links">
+    {{if .HasPrev}}<a class="btn btn-sm" href="{{.PrevURL}}">← Newer</a>{{else}}<span class="btn btn-sm disabled">← Newer</span>{{end}}
+    <span class="muted small">page {{.Page}} / {{.Pages}}</span>
+    {{if .HasNext}}<a class="btn btn-sm" href="{{.NextURL}}">Older →</a>{{else}}<span class="btn btn-sm disabled">Older →</span>{{end}}
+  </span>
+</div>
+{{end}}
+{{end}}
+
 {{define "security"}}
 <section class="hero">
   <h1 class="hero-title-row">{{icon "lock"}} Security</h1>
@@ -7,6 +20,58 @@
 {{end}}
 
 {{define "security-body"}}
+
+{{/* ── addresses the edge is refusing ─────────────────────────── */}}
+<section class="card">
+  <div class="card-header">
+    <h2>{{icon "shield"}} Blocked addresses</h2>
+    <span class="muted small">{{.BlocksActive}} active of {{.BlocksTotal}} tracked · the edge refuses these outright</span>
+  </div>
+
+  <form method="post" action="/security/block" class="inline-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="text" name="ip" placeholder="1.2.3.4" class="mono" required>
+    <input type="text" name="reason" placeholder="reason (optional)">
+    <select name="duration">
+      <option value="">escalating default</option>
+      <option value="1h">1 hour</option>
+      <option value="24h">24 hours</option>
+      <option value="7d">7 days</option>
+    </select>
+    <button type="submit" class="btn btn-sm">Block address</button>
+  </form>
+
+  {{if .Blocks}}
+  <div class="table-wrap">
+    <table class="sites">
+      <thead><tr><th>Address</th><th>Why</th><th>Source</th><th>Times blocked</th><th>Expires</th><th>Remaining</th><th></th></tr></thead>
+      <tbody>
+        {{range .Blocks}}
+        <tr class="{{if .Active}}row-danger{{end}}">
+          <td class="mono">{{.IP}}</td>
+          <td class="small">{{.Reason}}</td>
+          <td>{{if eq .Source "manual"}}<span class="badge">manual</span>{{else}}<span class="badge ok">automatic</span>{{end}}</td>
+          <td class="num {{if .Repeat}}warn{{end}}">{{.Offenses}}</td>
+          <td class="mono muted small">{{.Expires}}</td>
+          <td class="mono small">{{.Remain}}</td>
+          <td>
+            <form method="post" action="/security/unblock" class="inline">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="ip" value="{{.IP}}">
+              <button type="submit" class="btn btn-sm">Unblock</button>
+            </form>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{template "pagebar" .PgBlocks}}
+  {{else}}
+  <div class="empty-state">{{icon "check"}}<span>Nothing is blocked. Addresses land here after repeatedly tripping the rate limit.</span></div>
+  {{end}}
+</section>
+
 
 {{/* ── headline alert ─────────────────────────────────────────── */}}
 {{if .Hijacks}}
@@ -80,6 +145,7 @@
       </tbody>
     </table>
   </div>
+  {{template "pagebar" .PgHijacks}}
 </section>
 {{end}}
 
@@ -123,6 +189,7 @@
       </tbody>
     </table>
   </div>
+  {{template "pagebar" .PgSuccesses}}
   <p class="table-hint muted small">A <span class="mono">accepted password</span> row is worth a second look once key-only auth is enforced — it should be impossible.</p>
   {{else}}
   <div class="empty-state">{{icon "inbox"}}<span>No accepted logins in the parsed window.</span></div>
@@ -152,6 +219,7 @@
       </tbody>
     </table>
   </div>
+  {{template "pagebar" .PgAttackers}}
   {{else}}
   <div class="empty-state">{{icon "check"}}<span>No failed attempts in the parsed window.</span></div>
   {{end}}
@@ -193,6 +261,7 @@
       </tbody>
     </table>
   </div>
+  {{template "pagebar" .PgFailures}}
   {{else}}
   <div class="empty-state">{{icon "check"}}<span>No failed attempts to show.</span></div>
   {{end}}
@@ -217,6 +286,7 @@
       </tbody>
     </table>
   </div>
+  {{template "pagebar" .PgBans}}
 </section>
 {{end}}
 {{end}}
@@ -242,6 +312,7 @@
       </tbody>
     </table>
   </div>
+  {{template "pagebar" .PgAudit}}
 </section>
 {{end}}
 

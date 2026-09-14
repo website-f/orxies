@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net/http/httptest"
 	"bytes"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ func renderSecurity(t *testing.T, srv *Server) string {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	if err := s.tpl.ExecuteTemplate(&buf, "security-body", s.secView()); err != nil {
+	if err := s.tpl.ExecuteTemplate(&buf, "security-body", s.secView(httptest.NewRequest("GET", "/security", nil))); err != nil {
 		t.Fatalf("render security-body: %v", err)
 	}
 	return buf.String()
@@ -238,7 +239,7 @@ func TestSecViewWithoutSecMon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := s.secView()
+	v := s.secView(httptest.NewRequest("GET", "/security", nil))
 	if v.Available {
 		t.Error("expected unavailable without a reader")
 	}

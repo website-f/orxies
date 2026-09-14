@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -40,6 +41,26 @@ type secView struct {
 	RecentFailures []secEventRow
 	RecentBans     []secEventRow
 	AuditEvents    []secAuditRow
+
+	// Addresses the edge is currently refusing, and the control to lift one.
+	Blocks       []secBlockRow
+	BlocksActive string
+	BlocksTotal  string
+
+	// CSRF is carried on the view rather than the page, because the
+	// block/unblock forms also render inside the poll partial, which has
+	// no baseData.
+	CSRF string
+
+	// One pager per long panel. Without these the page rendered every row
+	// it had, which is what made it unreadable.
+	PgBlocks    pager
+	PgHijacks   pager
+	PgSuccesses pager
+	PgAttackers pager
+	PgFailures  pager
+	PgBans      pager
+	PgAudit     pager
 
 	Posture []postureRow
 }
@@ -103,7 +124,7 @@ type postureRow struct {
 
 const secTimeFmt = "02 Jan 15:04:05"
 
-func (s *Server) secView() secView {
+func (s *Server) secView(r *http.Request) secView {
 	snap := s.SecMon.Read()
 	v := secView{
 		Available:   snap.Available,
@@ -122,6 +143,7 @@ func (s *Server) secView() secView {
 	v.AuditEvents = s.auditRows(60)
 
 	if !snap.Available {
+		s.applyPaging(&v, r)
 		return v
 	}
 
@@ -184,7 +206,46 @@ func (s *Server) secView() secView {
 	v.Successes = eventRows(snap.Successes)
 	v.RecentFailures = eventRows(snap.RecentFailures)
 	v.RecentBans = eventRows(snap.RecentBans)
+	s.applyPaging(&v, r)
 	return v
+}
+
+// applyPaging fills the blocked-addresses panel and trims every long list to
+// one page. Done in one place so a new panel cannot quietly go back to
+// rendering thousands of rows.
+func (s *Server) applyPaging(v *secView, r *http.Request) {
+	q := url.Values{}
+	if r != nil {
+		q = r.URL.Query()
+	}
+
+	v.Blocks = s.blockRows()
+	if s.Blocks != nil {
+		v.BlocksActive = group(s.Blocks.ActiveCount())
+		v.BlocksTotal = group(len(v.Blocks))
+	}
+
+	var lo, hi int
+	v.PgBlocks, lo, hi = paginate(len(v.Blocks), pageParam(q, "b"), q, "b")
+	v.Blocks = v.Blocks[lo:hi]
+
+	v.PgHijacks, lo, hi = paginate(len(v.Hijacks), pageParam(q, "h"), q, "h")
+	v.Hijacks = v.Hijacks[lo:hi]
+
+	v.PgSuccesses, lo, hi = paginate(len(v.Successes), pageParam(q, "s"), q, "s")
+	v.Successes = v.Successes[lo:hi]
+
+	v.PgAttackers, lo, hi = paginate(len(v.TopAttackers), pageParam(q, "a"), q, "a")
+	v.TopAttackers = v.TopAttackers[lo:hi]
+
+	v.PgFailures, lo, hi = paginate(len(v.RecentFailures), pageParam(q, "f"), q, "f")
+	v.RecentFailures = v.RecentFailures[lo:hi]
+
+	v.PgBans, lo, hi = paginate(len(v.RecentBans), pageParam(q, "n"), q, "n")
+	v.RecentBans = v.RecentBans[lo:hi]
+
+	v.PgAudit, lo, hi = paginate(len(v.AuditEvents), pageParam(q, "d"), q, "d")
+	v.AuditEvents = v.AuditEvents[lo:hi]
 }
 
 func eventRows(events []secmon.Event) []secEventRow {
@@ -389,14 +450,18 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 		baseData
 		Sec secView
 	}
-	s.render(w, "layout", data{
-		baseData: s.page(w, r, "Security", "security", "security"),
-		Sec:      s.secView(),
-	})
+	base := s.page(w, r, "Security", "security", "security")
+	view := s.secView(r)
+	// The block/unblock forms also render inside the poll partial, which has
+	// no baseData, so the token is carried on the view as well.
+	view.CSRF = base.CSRF
+	s.render(w, "layout", data{baseData: base, Sec: view})
 }
 
 // handleSecurityPartial serves the poll target so the page refreshes
 // without a full reload.
 func (s *Server) handleSecurityPartial(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "security-body", s.secView())
+	view := s.secView(r)
+	view.CSRF = s.Auth.EnsureCSRF(w, r)
+	s.render(w, "security-body", view)
 }

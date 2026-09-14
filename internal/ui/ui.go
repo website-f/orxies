@@ -20,6 +20,7 @@ import (
 
 	"orxies/internal/acme"
 	"orxies/internal/audit"
+	"orxies/internal/blocklist"
 	"orxies/internal/auth"
 	"orxies/internal/config"
 	"orxies/internal/deploy"
@@ -48,6 +49,7 @@ type Server struct {
 	Deploy        *deploy.Manager // deployment orchestrator; nil disables Projects
 	Sys           *sysstat.Reader // host health metrics; nil disables the System page
 	SecMon        *secmon.Reader  // SSH/fail2ban telemetry; nil disables the Security page
+	Blocks        *blocklist.List // edge refusal list; nil hides the blocked-addresses panel
 	Global        *config.Global  // global config, for the Security posture panel
 	AuditPath     string          // audit log path, so the Security page can show admin activity
 	// ReloadCallback is invoked after the UI mutates a site file —
@@ -123,6 +125,8 @@ func (s *Server) Handler() http.Handler {
 	if s.SecMon != nil {
 		authed.HandleFunc("/security", s.handleSecurity)
 		authed.HandleFunc("/partials/security", s.handleSecurityPartial)
+		authed.HandleFunc("/security/unblock", s.handleUnblock)
+		authed.HandleFunc("/security/block", s.handleBlock)
 	}
 	if s.DB != nil && s.Deploy != nil {
 		authed.HandleFunc("/projects", s.handleProjects)

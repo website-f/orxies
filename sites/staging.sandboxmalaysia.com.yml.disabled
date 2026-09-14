@@ -1,0 +1,22 @@
+domain: staging.sandboxmalaysia.com
+aliases: []
+upstreams:
+    - 127.0.0.1:8500
+root: ""
+spa: false
+enabled: true
+tls:
+    auto: true
+    cert_file: ""
+    key_file: ""
+http_to_https: true
+websocket: true
+block_common_exploits: true
+rate_limit:
+    enabled: true
+    rps: 80
+    burst: 160
+    global_rps: 300
+    global_burst: 300
+    max_in_flight: 192
+custom_headers: {}

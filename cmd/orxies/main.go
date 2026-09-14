@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"orxies/internal/blocklist"
 	"orxies/internal/acme"
 	"orxies/internal/agent"
 	"orxies/internal/audit"
@@ -326,7 +327,8 @@ func cmdServe(args []string) {
 
 	store := config.NewStore()
 	registry := metrics.NewRegistry()
-	router := proxy.NewRouter(store, registry, g.TrustForwardedHeaders, *wwwDir)
+	blocks := blocklist.New(filepath.Join(*dataDir, "blocklist.json"), blocklist.DefaultConfig())
+	router := proxy.NewRouter(store, registry, g.TrustForwardedHeaders, *wwwDir).WithBlocklist(blocks)
 
 	uiSrv, err := ui.New(&ui.Server{
 		Store:         store,
@@ -342,6 +344,7 @@ func cmdServe(args []string) {
 		Deploy:        deployMgr,
 		Sys:           sysstat.New(*dataDir),
 		SecMon:        newSecMon(g),
+		Blocks:        blocks,
 		Global:        g,
 		AuditPath:     filepath.Join(*dataDir, "audit.log"),
 	})
