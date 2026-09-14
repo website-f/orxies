@@ -178,12 +178,25 @@ func (r *Router) buildReverseProxy(rt *siteRuntime) *httputil.ReverseProxy {
 			req.Header.Set("X-Real-IP", ClientIP(req, r.trustHeaders))
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			// A response of any status proves the upstream is alive and
+			// answering, which is the whole basis for passive health
+			// checking: the traffic already flowing is the probe.
+			if rt.pool != nil && resp.Request != nil && resp.Request.URL != nil {
+				rt.pool.Succeed(resp.Request.URL.Host)
+			}
 			for k, v := range custom {
 				resp.Header.Set(k, v)
 			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
+			// Director rewrote req.URL to the upstream it picked, so this
+			// is the one that just failed. Recording it is what lets a
+			// dead replica drop out of rotation instead of taking its
+			// full share of traffic with it.
+			if rt.pool != nil {
+				rt.pool.Fail(req.URL.Host)
+			}
 			if errors.Is(err, context.Canceled) {
 				return
 			}
