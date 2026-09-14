@@ -168,3 +168,39 @@ func (p *Pool) HealthyCount() int {
 
 // Size returns the count of upstreams in this pool.
 func (p *Pool) Size() int { return len(p.upstreams) }
+
+// NextExcept picks a healthy upstream that is NOT the given host.
+//
+// Plain Next() is round-robin and will happily hand back the upstream that
+// just failed, which makes a retry pointless. Returns nil when there is
+// nothing else to try.
+func (p *Pool) NextExcept(host string) *url.URL {
+	if len(p.upstreams) < 2 {
+		return nil
+	}
+	now := p.now()
+	start := p.next.Add(1) - 1
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	// Prefer one that is both healthy and different.
+	for i := 0; i < len(p.upstreams); i++ {
+		u := p.upstreams[(start+uint64(i))%uint64(len(p.upstreams))]
+		if u.Host == host {
+			continue
+		}
+		if h := p.health[u.Host]; h == nil || now.After(h.downUntil) {
+			return u
+		}
+	}
+	// Nothing healthy left. Any different upstream still beats retrying the
+	// one that just refused the connection.
+	for i := 0; i < len(p.upstreams); i++ {
+		u := p.upstreams[(start+uint64(i))%uint64(len(p.upstreams))]
+		if u.Host != host {
+			return u
+		}
+	}
+	return nil
+}

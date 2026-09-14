@@ -160,7 +160,17 @@ func (r *Router) buildReverseProxy(rt *siteRuntime) *httputil.ReverseProxy {
 	// one map, so a key present in both isn't emitted twice.
 	custom := rt.headers
 	rp := &httputil.ReverseProxy{
-		Transport: r.transport,
+		// With more than one instance, a dial failure is retried on another
+		// before it ever becomes a 502. Ejecting a dead upstream stops the
+		// NEXT request hitting it; this stops the requests that discover it
+		// is dead from failing at all, which is what makes a worker restart
+		// invisible instead of a handful of errors.
+		Transport: func() http.RoundTripper {
+			if rt.pool == nil || rt.pool.Size() < 2 {
+				return r.transport
+			}
+			return &retryTransport{base: r.transport, pool: rt.pool, attempts: 2}
+		}(),
 		Director: func(req *http.Request) {
 			target := rt.pool.Next()
 			if target == nil {
