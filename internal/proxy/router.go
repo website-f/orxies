@@ -3,8 +3,10 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"path/filepath"
@@ -388,6 +390,16 @@ func (c *countingWriter) Flush() {
 	if f, ok := c.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// Hijack lets ReverseProxy take over the connection for a WebSocket /
+// protocol upgrade; without it the upgrade returns 502. It passes through
+// to the underlying ResponseWriter, which is a real http.Hijacker.
+func (c *countingWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if hj, ok := c.ResponseWriter.(http.Hijacker); ok {
+		return hj.Hijack()
+	}
+	return nil, nil, errors.New("underlying ResponseWriter is not a http.Hijacker")
 }
 
 // sanitizeHostForLog strips anything not [a-zA-Z0-9.:-] so a malicious

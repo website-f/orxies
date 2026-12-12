@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 
 	"github.com/caddyserver/certmagic"
+	"go.uber.org/zap"
 
 	jcconfig "orxies/internal/config"
 )
@@ -40,15 +41,32 @@ func New(certsDir, email, directory string) (*Manager, error) {
 	// the bind mount in docker-compose.
 	storage := &certmagic.FileStorage{Path: filepath.Clean(certsDir)}
 
+	// certmagic logs nothing unless given a logger: renewal failures used to be
+	// silent. JSON at INFO on stderr -> `docker logs orxies-orxies-1`.
+	logger, err := zap.NewProduction()
+	if err != nil {
+		return nil, fmt.Errorf("certmagic logger: %w", err)
+	}
+
+	// GetConfigForCert MUST return this same config. The background
+	// maintenance loop (the one that RENEWS certs) asks it which config to
+	// use; it returned certmagic.NewDefault() -- other storage, no account,
+	// not wired to our :80 challenge handler -- so no certificate was ever
+	// renewed: they only got fresh ones on a restart, and rizqmall.com /
+	// sandboxmalaysia.com expired on 2026-12-11 after 7 weeks of uptime.
+	var cfg *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
 		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) {
-			return certmagic.NewDefault(), nil
+			return cfg, nil
 		},
+		Logger: logger,
 	})
-	cfg := certmagic.New(cache, certmagic.Config{
+	cfg = certmagic.New(cache, certmagic.Config{
 		Storage: storage,
+		Logger:  logger,
 	})
 	acmeIss := certmagic.NewACMEIssuer(cfg, certmagic.ACMEIssuer{
+		Logger:                  logger,
 		Email:                   email,
 		Agreed:                  true,
 		DisableHTTPChallenge:    false,
